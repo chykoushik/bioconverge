@@ -1,6 +1,6 @@
 # BioConverge
 
-[![PyPI version](https://img.shields.io/pypi/v/bioconverge.svg)](https://pypi.org/project/bioconverge/)
+[![PyPI version](https://img.shields.io/pypi/v/bioconverge.svg?cacheSeconds=300)](https://pypi.org/project/bioconverge/)
 [![Python versions](https://img.shields.io/pypi/pyversions/bioconverge.svg)](https://pypi.org/project/bioconverge/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
