@@ -97,14 +97,20 @@ def _predict_proba_sklearn(model, X):
     return _get_predictions(model, X, "sklearn")
 
 
-def _finite_diff_gradient(model, X, eps=1e-4, backend="sklearn", target_class=None):
+def _finite_diff_gradient(model, X, eps=1e-4, backend="sklearn", target_class=None, central=False):
     n, d = X.shape
     grads = np.zeros((n, d))
-    base = _get_predictions(model, X, backend, target_class)
+    base = None if central else _get_predictions(model, X, backend, target_class)
     for j in range(d):
         shifted = X.copy()
         shifted[:, j] += eps
-        grads[:, j] = (_get_predictions(model, shifted, backend, target_class) - base) / eps
+        upper = _get_predictions(model, shifted, backend, target_class)
+        if central:
+            shifted[:, j] = X[:, j] - eps
+            lower = _get_predictions(model, shifted, backend, target_class)
+            grads[:, j] = (upper - lower) / (2 * eps)
+        else:
+            grads[:, j] = (upper - base) / eps
     return grads
 
 
@@ -126,7 +132,8 @@ def _detect_backend(model):
 
 
 class FragilityAnalyzer:
-    def __init__(self, models, X, patient_ids=None, feature_names=None, gene_sets=None, random_state=42, target_class=None):
+    def __init__(self, models, X, patient_ids=None, feature_names=None, gene_sets=None, random_state=42, target_class=None, *,
+                 feature_scales=None, central=False):
         validate_seed(random_state)
         self.random_state = int(random_state)
         self.target_class = target_class
@@ -144,6 +151,15 @@ class FragilityAnalyzer:
         self.X = np.array(X, dtype=float)
         if self.X.ndim != 2 or min(self.X.shape) < 1 or not np.isfinite(self.X).all():
             raise InputValidationError("features must be a nonempty finite matrix")
+        if not isinstance(central, bool):
+            raise InputValidationError("central must be boolean")
+        self.central = central
+        self.feature_scales = None
+        if feature_scales is not None:
+            scales = np.asarray(feature_scales, dtype=float)
+            if scales.shape != (self.X.shape[1],) or not np.isfinite(scales).all() or (scales < 0).any():
+                raise InputValidationError("feature_scales must be finite, nonnegative and match feature columns")
+            self.feature_scales = scales.copy()
         check_models(models, X if isinstance(X, pd.DataFrame) else self.X)
         self.patient_ids = np.asarray(patient_ids if patient_ids is not None else np.arange(len(self.X)))
         validate_ids(self.patient_ids)
@@ -172,7 +188,9 @@ class FragilityAnalyzer:
         self._compute_topology(output_dir=output_dir)
         if len(self.models) >= 2:
             self._compute_consistency()
-        self.statuses["fragility"] = status("completed", aggregation="norm_of_mean_gradient", perturbation_step=1e-4)
+        self.statuses["fragility"] = status("completed", aggregation="norm_of_mean_gradient", perturbation_step=1e-4,
+                                           finite_difference="central" if self.central else "forward",
+                                           feature_scaled=self.feature_scales is not None)
         return self
 
     def _compute_gradients_single(self, model):
@@ -182,10 +200,11 @@ class FragilityAnalyzer:
         elif backend == "tensorflow":
             gradients = _tf_output(model, self.X, self.target_class, gradient=True)
         else:
-            gradients = _finite_diff_gradient(model, self.X, backend=backend, target_class=self.target_class)
+            gradients = _finite_diff_gradient(model, self.X, backend=backend, target_class=self.target_class,
+                                              central=self.central)
         if gradients.shape != self.X.shape or not np.isfinite(gradients).all():
             raise InputValidationError("gradients must be finite and match the feature matrix")
-        return gradients
+        return gradients if self.feature_scales is None else gradients * self.feature_scales
 
     def _compute_fragility(self):
         all_grads = {}

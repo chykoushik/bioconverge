@@ -64,6 +64,9 @@ class BioConvergeResult:
             return None
         return self._l1.stability()
 
+    def patient_stability(self):
+        return self._l1.patient_stability() if self._l1 is not None else None
+
     def fragility(self):
         if self._l2 is None:
             return None
@@ -120,6 +123,9 @@ class BioConvergeResult:
             if self._l2 is not None:
                 patients = patients.merge(self._l2.fragility(), on="patient_id", how="left", validate="one_to_one")
             patients.to_csv(directory / "per_patient_scores.csv", index=False)
+        stability = self.patient_stability()
+        if stability is not None:
+            stability.to_csv(directory / "patient_stability.csv", index=False)
         hypotheses = self.hypotheses()
         if hypotheses is not None:
             hypotheses.to_csv(directory / "hypotheses_ranked.csv", index=False)

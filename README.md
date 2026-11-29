@@ -75,7 +75,7 @@ STRING, Enrichr, and other external resources can fail or return no hits.
 Unavailable evidence is not negative biological evidence.
 Database annotation is not empirical validation. Survival association does not
 validate every annotated process. Tier C means exploratory and unvalidated.
-Version 0.2.0 does not provide Tier A/B promotion, empirical METABRIC replication,
+BioConverge does not provide Tier A/B promotion, empirical METABRIC replication,
 or an empirical Lehmann benchmark.
 
 See [validation](docs/validation.md) and [reproducibility](docs/reproducibility.md).
@@ -92,7 +92,7 @@ See [validation](docs/validation.md) and [reproducibility](docs/reproducibility.
 
 ## Citation
 
-Cite the software as **Koushik C. BioConverge, version 0.2.0**, with the
+Cite the software as **Koushik C. BioConverge, version 0.3.0**, with the
 [repository URL](https://github.com/chykoushik/bioconverge).
 Record the version actually used and cite the data resources separately.
 No journal citation or DOI is specified for this release.

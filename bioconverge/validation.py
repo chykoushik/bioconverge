@@ -63,7 +63,7 @@ def read_scores(scores):
     return scores.copy(deep=True)
 
 
-def check_scores(df, patient_col="patient_id", n_archetypes=None):
+def check_scores(df, patient_col="patient_id", n_archetypes=None, *, require_variation=True, allow_empty_measurements=False):
     if not isinstance(df, pd.DataFrame) or df.empty:
         raise InputValidationError("scores must contain patients")
     if not df.columns.is_unique or not all(isinstance(c, str) and c.strip() for c in df.columns):
@@ -80,10 +80,10 @@ def check_scores(df, patient_col="patient_id", n_archetypes=None):
         raise InputValidationError("scores must be numeric or missing") from e
     if np.isinf(numeric.to_numpy()).any():
         raise InputValidationError("scores cannot contain infinite values")
-    if numeric.isna().all(axis=0).any() or numeric.isna().all(axis=1).any():
+    if not allow_empty_measurements and (numeric.isna().all(axis=0).any() or numeric.isna().all(axis=1).any()):
         raise InputValidationError("entirely missing score rows or columns are not supported")
     constants = numeric.columns[numeric.nunique() <= 1].tolist()
-    if len(constants) == len(cols):
+    if require_variation and len(constants) == len(cols):
         raise InputValidationError("at least one score must vary")
     if n_archetypes is not None:
         if isinstance(n_archetypes, bool) or not isinstance(n_archetypes, Integral) or n_archetypes < 1:
@@ -169,7 +169,8 @@ def validate(scores, patient_col="patient_id", score_metadata=None, models=None,
              feature_matrix=None, pathway_constraints=None, outcome=None,
              dataset_dir=None, n_archetypes=3, n_bootstrap=1000, random_state=42,
              time_col=None, event_col=None, time_unit=None, event_mapping=None,
-             disease_context=None, output_dir=None, on_error="raise", api_cache=None, replay_only=False, target_class=None, **kwargs):
+             disease_context=None, output_dir=None, on_error="raise", api_cache=None, replay_only=False, target_class=None, *,
+             stability_limit=200, resample_preprocessing=False, patient_stability=False, **kwargs):
     report = ValidationReport()
     try:
         if kwargs:
@@ -177,6 +178,12 @@ def validate(scores, patient_col="patient_id", score_metadata=None, models=None,
         validate_seed(random_state)
         if isinstance(n_bootstrap, bool) or not isinstance(n_bootstrap, Integral) or n_bootstrap < 1:
             raise InputValidationError("n_bootstrap must be a positive integer")
+        if stability_limit is not None and (
+            isinstance(stability_limit, bool) or not isinstance(stability_limit, Integral) or stability_limit < 1
+        ):
+            raise InputValidationError("stability_limit must be a positive integer or None")
+        if not isinstance(resample_preprocessing, bool) or not isinstance(patient_stability, bool):
+            raise InputValidationError("stability switches must be boolean")
         df, constants = check_scores(read_scores(scores), patient_col, n_archetypes)
         cols = [c for c in df if c != patient_col]
         check_metadata(score_metadata, cols)

@@ -1,3 +1,10 @@
+# 0.3.0
+
+- Add opt-in dispersion profiles and reference-based pairwise deviations.
+- Add configurable stability limits, bootstrap-fitted preprocessing, and
+  out-of-bag assignment frequencies. Default Layer 1 results retain the 0.2.0 behavior.
+- Add optional central differences and feature-scaled gradients to FragilityAnalyzer.
+
 # 0.2.0
 
 This release changes unsafe behavior explicitly. Existing manuscript results must

@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pandas as pd
 
+from .convergence import dispersion_profiles, reference_deviations
 from .layer1 import ConcordanceAnalyzer
 from .layer2 import FragilityAnalyzer
 from .layer3 import HypothesisGenerator
@@ -16,7 +17,7 @@ from .utils import parse_gmt
 from .validation import (validate, ValidationReport, InputValidationError, read_scores,
                          align_features, discover_data, status)
 
-__version__ = "0.2.0"
+__version__ = "0.3.0"
 
 
 class AnalysisError(RuntimeError):
@@ -59,11 +60,13 @@ def integrate(scores, patient_col="patient_id", score_metadata=None, models=None
               event_col=None, dataset_dir=None, n_archetypes=3, n_bootstrap=1000,
               random_state=42, output_dir="output", time_unit=None, event_mapping=None,
               disease_context=None, on_error="raise", api_cache=None, replay_only=False,
-              target_class=None):
+              target_class=None, *, stability_limit=200, resample_preprocessing=False,
+              patient_stability=False):
     validation = validate(scores, patient_col, score_metadata, models, feature_matrix,
                           pathway_constraints, outcome, dataset_dir, n_archetypes, n_bootstrap,
                           random_state, time_col, event_col, time_unit, event_mapping,
-                          disease_context, output_dir, on_error, api_cache, replay_only, target_class)
+                          disease_context, output_dir, on_error, api_cache, replay_only, target_class, stability_limit=stability_limit,
+                          resample_preprocessing=resample_preprocessing, patient_stability=patient_stability)
     validation.raise_for_errors()
     score_df = read_scores(scores)
     statuses = {}
@@ -80,7 +83,9 @@ def integrate(scores, patient_col="patient_id", score_metadata=None, models=None
             return None
 
     l1 = execute("layer1", lambda: ConcordanceAnalyzer(score_df, patient_col).fit(
-        n_archetypes=n_archetypes, n_bootstrap=n_bootstrap, random_state=random_state))
+        n_archetypes=n_archetypes, n_bootstrap=n_bootstrap, random_state=random_state,
+        stability_limit=stability_limit, resample_preprocessing=resample_preprocessing,
+        patient_stability=patient_stability))
     l2 = None
     features = None
     if models is not None:
@@ -138,7 +143,9 @@ def integrate(scores, patient_col="patient_id", score_metadata=None, models=None
                 "input_files": input_files, "event_mapping": event_mapping,
                 "version": __version__, "python": platform.python_version(), "platform": platform.platform(),
                 "dependencies": versions, "random_state": int(random_state), "n_archetypes": int(n_archetypes),
-                "n_bootstrap": int(n_bootstrap), "score_sha256": _fingerprint(score_df),
+                "n_bootstrap": int(n_bootstrap), "stability_limit": int(stability_limit) if stability_limit is not None else None,
+                "resample_preprocessing": resample_preprocessing, "patient_stability": patient_stability,
+                "score_sha256": _fingerprint(score_df),
                 "feature_sha256": _fingerprint(features) if features is not None else None,
                 "score_metadata": score_metadata, "disease_context": disease_context,
                 "validation": validation.to_dict(), "replay_only": replay_only,

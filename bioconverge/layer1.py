@@ -24,10 +24,18 @@ class ConcordanceAnalyzer:
         self._km_model = None
         self._scaler = None
 
-    def fit(self, n_archetypes=3, n_bootstrap=1000, random_state=42):
+    def fit(self, n_archetypes=3, n_bootstrap=1000, random_state=42, *, stability_limit=200, resample_preprocessing=False,
+            patient_stability=False):
         validate_seed(random_state)
         if isinstance(n_bootstrap, bool) or not isinstance(n_bootstrap, (int, np.integer)) or n_bootstrap < 1:
             raise InputValidationError("n_bootstrap must be a positive integer")
+        if stability_limit is not None and (
+            isinstance(stability_limit, bool) or not isinstance(stability_limit, (int, np.integer))
+            or stability_limit < 1
+        ):
+            raise InputValidationError("stability_limit must be a positive integer or None")
+        if not isinstance(resample_preprocessing, bool) or not isinstance(patient_stability, bool):
+            raise InputValidationError("stability switches must be boolean")
         frame = pd.DataFrame(self.X, columns=self.score_cols)
         frame.insert(0, self.patient_col, self.patients)
         check_scores(frame, self.patient_col, n_archetypes)
@@ -35,7 +43,8 @@ class ConcordanceAnalyzer:
         self._compute_concordance(n_bootstrap, random_state)
         self._compute_convergence()
         self._compute_archetypes(n_archetypes, random_state)
-        self._compute_stability(n_archetypes, n_bootstrap, random_state)
+        self._compute_stability(n_archetypes, n_bootstrap, random_state, stability_limit,
+                                resample_preprocessing, patient_stability)
         self.statuses["archetypes"] = status("completed")
         return self
 
@@ -150,24 +159,52 @@ class ConcordanceAnalyzer:
             "archetype": labels,
         })
 
-    def _compute_stability(self, n_archetypes, n_bootstrap, random_state):
+    def _compute_stability(self, n_archetypes, n_bootstrap, random_state, stability_limit=200,
+                           resample_preprocessing=False, patient_stability=False):
         rng = np.random.default_rng(random_state)
         X_filled = self._fill_X()
         scaler = StandardScaler()
         X_scaled = scaler.fit_transform(X_filled)
         base_labels = self._archetypes_df["archetype"].values
-        n_iters = min(n_bootstrap, 200)
+        n_iters = n_bootstrap if stability_limit is None else min(n_bootstrap, stability_limit)
+        votes = np.zeros((len(X_scaled), n_archetypes), dtype=int)
+        evaluated = np.zeros(len(X_scaled), dtype=int)
+        self._patient_stability = None
         aris = []
         failures = []
         for _ in range(n_iters):
             idx = rng.integers(0, len(X_scaled), size=len(X_scaled))
-            if len(np.unique(X_scaled[idx], axis=0)) < n_archetypes:
+            train, full = X_scaled[idx], X_scaled
+            if resample_preprocessing:
+                sample = pd.DataFrame(self.X[idx])
+                medians = sample.median()
+                if medians.isna().any():
+                    failures.append("entirely missing bootstrap score")
+                    continue
+                train = sample.fillna(medians).to_numpy()
+                full = np.where(np.isnan(self.X), medians.to_numpy(), self.X)
+                bootstrap_scaler = StandardScaler().fit(train)
+                train = bootstrap_scaler.transform(train)
+                full = bootstrap_scaler.transform(full)
+            if len(np.unique(train, axis=0)) < n_archetypes:
                 failures.append("insufficient distinct bootstrap profiles")
                 continue
             try:
                 km2 = KMeans(n_clusters=n_archetypes, random_state=int(rng.integers(0, 2 ** 32 - 1)), n_init=3, max_iter=100)
-                km2.fit(X_scaled[idx])
-                pred = km2.predict(X_scaled)
+                km2.fit(train)
+                pred = km2.predict(full)
+                if patient_stability:
+                    from scipy.optimize import linear_sum_assignment
+                    included = np.zeros(len(full), dtype=bool)
+                    included[idx] = True
+                    contingency = np.zeros((n_archetypes, n_archetypes), dtype=int)
+                    np.add.at(contingency, (pred[included], base_labels[included]), 1)
+                    rows, columns = linear_sum_assignment(-contingency)
+                    mapping = np.empty(n_archetypes, dtype=int)
+                    mapping[rows] = columns
+                    held_out = np.flatnonzero(~included)
+                    votes[held_out, mapping[pred[held_out]]] += 1
+                    evaluated[held_out] += 1
                 aris.append(adjusted_rand_score(base_labels, pred))
             except (ValueError, FloatingPointError) as e:
                 failures.append(str(e))
@@ -182,6 +219,17 @@ class ConcordanceAnalyzer:
             "interpretation": "stable" if (aris and np.mean(aris) > 0.6) else "unstable" if aris else "unavailable",
         }
 
+        if patient_stability:
+            proportions = np.divide(votes, evaluated[:, None], out=np.full(votes.shape, np.nan),
+                                    where=evaluated[:, None] > 0)
+            self._patient_stability = pd.DataFrame(
+                proportions, columns=[f"assignment_frequency_{i}" for i in range(n_archetypes)]
+            )
+            self._patient_stability.insert(0, "patient_id", self.patients)
+            self._patient_stability["oob_fits"] = evaluated
+            self._patient_stability["baseline_assignment_frequency"] = proportions[
+                np.arange(len(base_labels)), base_labels
+            ]
         self.statuses["stability"] = status("completed" if aris else "unavailable", None if aris else "no valid bootstrap fits")
 
     def concordance(self):
@@ -201,3 +249,5 @@ class ConcordanceAnalyzer:
 
     def stability(self):
         return self._stability_dict
+    def patient_stability(self):
+        return getattr(self, "_patient_stability", None)
